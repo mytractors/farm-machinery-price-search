@@ -5,7 +5,8 @@ An owner-oriented Streamlit prototype for occasional farm machinery price resear
 ## Current prototype behavior
 
 - Accepts a make/model search and shows the prioritized source list with inclusion checkboxes.
-- Creates source-scoped search links for Ritchie Bros., TEAM Auctions, Michener Allen, Action Time, ActionValues, MarketBook, AgDealer, and Kijiji.
+- Searches all configured source domains through the Brave Search API when `BRAVE_SEARCH_API_KEY` is configured, and shows temporary title/snippet discovery previews.
+- Creates source-scoped search links for Ritchie Bros., TEAM Auctions, Michener Allen, AuctionTime, ActionValues, MarketBook, AgDealer, and Kijiji.
 - Lets the owner record a result found on a source page, including sold/asking type, date, price, currency, country, hours, location, and original listing URL.
 - Shows saved results in lowest-to-highest order, with a lowest/average/highest summary in CAD-normalized values.
 - Shades US listing cards light gray and labels them US.
@@ -14,7 +15,19 @@ An owner-oriented Streamlit prototype for occasional farm machinery price resear
 - Saves searches and result snapshots in Google Sheets when configured.
 - Does not require site usernames or passwords.
 
-**Automated listing collection is not enabled.** Current terms for AuctionValues, TEAM Auctions, AgDealer, MarketBook, and Kijiji prohibit automated collection without permission. Ritchie Bros. provides sold prices through a free account, but this app does not automate account access. For other sources, an approved public feed or API has not been confirmed. The app opens source-scoped searches for owner review and supports manual entry of verified results.
+Automated discovery is available through the Brave Search API after configuring a private key. Search results are previews only; this app does not open or scrape listing pages. A preview does not establish a verified sold price, asking price, sale date, hours, location, or currency. Confirm details on the original listing before adding them to the comparison. Standard Brave API search results are temporary and are not stored in Google Sheets or included in CSV exports; owner-entered verified records can be saved and exported.
+
+This connector does not bypass source access controls. The terms for AuctionValues, TEAM Auctions, AgDealer, MarketBook, and Kijiji restrict automated collection from their sites. Ritchie Bros. sold prices require a free account, and its terms restrict incorporating Auction Data into pricing tools without written consent. The app searches Brave’s index instead of fetching those source pages.
+
+Brave currently lists $5 in monthly credits and Search requests at $5 per 1,000. The connector uses 16 requests per search (two result types for each of eight sources), so typical occasional use fits within the published monthly credit. Check the current plan in the Brave dashboard before enabling it.
+
+To enable it, add this in Streamlit **Manage app → Settings → Secrets**:
+
+```toml
+BRAVE_SEARCH_API_KEY = "your-private-api-key"
+```
+
+Do not commit the key to GitHub or send it in chat.
 
 ## Run locally
 

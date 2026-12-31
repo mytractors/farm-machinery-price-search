@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -25,7 +26,7 @@ SOURCE_DOMAINS = {
     "Ritchie Bros.": "rbauction.com",
     "TEAM Auctions": "teamauctions.com",
     "Michener Allen": "maauctions.com",
-    "Action Time": "",
+    "Action Time": "auctiontime.com",
     "ActionValues": "auctionvalues.com",
     "MarketBook": "marketbook.ca",
     "AgDealer": "agdealer.com",
@@ -35,7 +36,7 @@ SOURCE_ACCESS_NOTES = {
     "Ritchie Bros.": "Sold-price results require a Ritchie Bros. account. No account automation is configured.",
     "TEAM Auctions": "Its terms prohibit robots and automated retrieval. Open results for owner review.",
     "Michener Allen": "No approved public data feed has been confirmed. Open results for owner review.",
-    "Action Time": "No approved public data feed has been confirmed. Open results for owner review.",
+    "Action Time": "AuctionTime is operated by Sandhills. Search previews can be shown; direct collection is not enabled.",
     "ActionValues": "Its terms prohibit scraping and automated collection. Open results for owner review.",
     "MarketBook": "Sandhills terms prohibit scraping and automated collection. Open results for owner review.",
     "AgDealer": "Its terms prohibit automatic devices without written permission. Open results for owner review.",
@@ -100,6 +101,71 @@ def source_search_url(source: str, query: str) -> str:
     site_filter = f"site:{domain} " if domain else ""
     q = f'{site_filter}"{query}" farm equipment'
     return "https://www.google.com/search?q=" + quote_plus(q)
+
+
+def search_source_index(query: str) -> tuple[dict[str, list[dict]], dict[str, str]]:
+    """Get transient search-index previews; never fetch source listing pages."""
+    api_key = setting("BRAVE_SEARCH_API_KEY")
+    if not api_key:
+        return {}, {source: "Not searched: add BRAVE_SEARCH_API_KEY in Streamlit Secrets" for source in ALL_SOURCES}
+
+    grouped: dict[str, list[dict]] = {"sold": [], "asking": []}
+    statuses: dict[str, str] = {}
+    for source in ALL_SOURCES:
+        domain = SOURCE_DOMAINS.get(source)
+        if not domain:
+            statuses[source] = "Not searched: no source domain configured"
+            continue
+        source_count = 0
+        errors = []
+        for result_type, terms in (("sold", "sold auction result"), ("asking", "for sale asking price")):
+            search_query = f'site:{domain} "{query}" {terms} farm machinery'
+            try:
+                response = requests.get(
+                    "https://api.search.brave.com/res/v1/web/search",
+                    headers={"Accept": "application/json", "X-Subscription-Token": str(api_key)},
+                    params={"q": search_query, "count": 5, "country": "CA", "search_lang": "en", "result_filter": "web"},
+                    timeout=15,
+                )
+                response.raise_for_status()
+                results = response.json().get("web", {}).get("results", [])
+                for result in results:
+                    result_url = result.get("url", "")
+                    if not result_url:
+                        continue
+                    grouped[result_type].append({
+                        "source": source,
+                        "title": result.get("title", "Untitled result"),
+                        "description": re.sub(r"<[^>]+>", "", result.get("description", "")),
+                        "url": result_url,
+                        "page_age": result.get("page_age", ""),
+                        "listing_type": result_type,
+                    })
+                    source_count += 1
+            except requests.RequestException as exc:
+                errors.append(str(exc))
+            except (ValueError, TypeError, AttributeError):
+                errors.append("Search API returned an unreadable response")
+        statuses[source] = f"{source_count} search preview(s); verify details at source" if source_count else (
+            f"Search unavailable: {errors[0]}" if errors else "Searched: no matching previews found"
+        )
+    return grouped, statuses
+
+
+def render_discovery_previews(title: str, results: list[dict], selected: list[str]):
+    st.markdown(f"#### {title} — automated discovery previews")
+    visible = [item for item in results if item.get("source") in selected]
+    if not visible:
+        st.caption("No previews to show. Configure the search API key or review the source access status below.")
+        return
+    st.caption("These are search-index titles and snippets, not verified listing records. Sale outcome, price, date, hours, location, and currency must be checked at the original page. Previews are temporary and are not included in Sheets or CSV exports.")
+    for item in visible:
+        with st.container(border=True):
+            st.markdown(f"**{item.get('title') or 'Untitled result'}**")
+            if item.get("description"):
+                st.write(item["description"])
+            st.caption(f"{item.get('source')} · Search index page date: {item.get('page_age') or 'not provided'}")
+            st.markdown(f"[Open original source page]({item['url']})")
 
 
 def sheet_client():
@@ -219,7 +285,7 @@ def render_section(title: str, source_names: list[str], selected: list[str], row
     for col, source in zip(cols, source_names):
         if col.checkbox(source, value=source in selected, key=f"enable_{title}_{source}"):
             chosen.append(source)
-    st.caption("Every checked source gets a source-scoped search link. These links are for you to review; this app does not automatically collect listing data from the sites.")
+    st.caption("Every checked source gets a source-scoped search link. Automated discovery previews appear below when the search API key is configured.")
     source_cols = st.columns(len(chosen)) if chosen else []
     for col, source in zip(source_cols, chosen):
         col.link_button(f"Search {source}", source_search_url(source, st.session_state.get("current_query", "")), use_container_width=True)
@@ -296,7 +362,7 @@ if submitted:
         st.session_state.auction_sources = AUCTION_SOURCES.copy()
         st.session_state.listing_sources = LISTING_SOURCES.copy()
         st.session_state.rows = []
-        st.session_state.source_status = {source: "Owner review link ready; automated collection unavailable" for source in ALL_SOURCES}
+        st.session_state.discoveries, st.session_state.source_status = search_source_index(query.strip())
         st.session_state.history_save_message = ""
         st.session_state.fx_rate, st.session_state.fx_date = get_fx_rate()
         save_error = persist_search(search_id, query.strip(), AUCTION_SOURCES, LISTING_SOURCES,
@@ -305,15 +371,17 @@ if submitted:
 
 if st.session_state.get("search_id"):
     st.markdown(f"**Search:** {st.session_state.current_query}  ·  **Submitted:** {st.session_state.search_timestamp}")
-    st.info("Search links are ready for every checked source. The app does not copy listing data automatically; add verified details with “Add a result” below.")
+    st.info("The app searches all configured sources for transient discovery previews. Verify each result at its original page before entering it into the price comparison.")
     if st.session_state.get("fx_rate"):
         st.caption(f"Current published Bank of Canada USD/CAD: 1 USD = {st.session_state.fx_rate:.5f} CAD (dated {st.session_state.fx_date}).")
     a_rows = st.session_state.get("rows", [])
     st.markdown("### Section 2 — Auction sales (previous 12 months)")
     st.caption("Only confirmed sold prices belong here. Filter dates to the 12 months before the search date when a connector is enabled.")
     auction_selected = render_section("Auction sales", AUCTION_SOURCES, AUCTION_SOURCES, a_rows, st.session_state.get("fx_rate"), st.session_state.get("fx_date"), "sold")
+    render_discovery_previews("Auction sales", st.session_state.get("discoveries", {}).get("sold", []), auction_selected)
     st.markdown("### Section 3 — Current asking prices")
     listing_selected = render_section("Current listings", LISTING_SOURCES, LISTING_SOURCES, a_rows, st.session_state.get("fx_rate"), st.session_state.get("fx_date"), "asking")
+    render_discovery_previews("Current listings", st.session_state.get("discoveries", {}).get("asking", []), listing_selected)
 
     with st.expander("Add a result you found on a source site"):
         with st.form("manual_listing"):
@@ -370,11 +438,20 @@ else:
     st.dataframe(history, use_container_width=True, hide_index=True)
 
 with st.expander("Source access status"):
-    st.caption("The app opens source-scoped searches for owner review. It only labels a source as automated when an approved feed or API is configured.")
+    st.caption("Automated discovery uses the Brave Search API index and returns temporary title/snippet previews. It does not open or scrape listing sites. Verified listing data must be entered manually.")
+    if not setting("BRAVE_SEARCH_API_KEY"):
+        st.info("Search automation needs a private Brave Search API key. In Streamlit, open Manage app → Settings → Secrets and add: BRAVE_SEARCH_API_KEY = \"your-key\". Keep the key private; do not put it in GitHub or chat.")
+        st.link_button("Get a Brave Search API key", "https://api-dashboard.search.brave.com/", help="Brave currently lists $5 in monthly credits; its Search plan is $5 per 1,000 requests.")
+    if st.session_state.get("source_status"):
+        st.dataframe(
+            pd.DataFrame([{"Source": source, "Last search": st.session_state.source_status.get(source, "Not searched")} for source in ALL_SOURCES]),
+            use_container_width=True,
+            hide_index=True,
+        )
     st.dataframe(
         pd.DataFrame([{"Source": source, "Current access": SOURCE_ACCESS_NOTES[source]} for source in ALL_SOURCES]),
         use_container_width=True,
         hide_index=True,
     )
     st.markdown("Terms checked: [AuctionValues](https://www.auctionvalues.com/info/terms-of-use), [TEAM Auctions](https://internet-bidding.teamauctions.com/terms-of-use), [AgDealer](https://www.agdealer.com/terms), [MarketBook](https://www.marketbook.com/info/terms-of-use).")
-    st.write("No source login credentials are collected or required. To enable automated collection from a restricted source, the next step is an official API/feed or written permission from that source.")
+    st.write("Search previews are not saved to Google Sheets or CSV. Your verified, manually entered records can still be saved and exported.")
