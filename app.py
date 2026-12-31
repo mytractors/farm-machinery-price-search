@@ -21,6 +21,26 @@ APP_TITLE = "Farm Machinery Price Search"
 AUCTION_SOURCES = ["Ritchie Bros.", "TEAM Auctions", "Michener Allen", "Action Time", "ActionValues"]
 LISTING_SOURCES = ["MarketBook", "AgDealer", "Kijiji"]
 ALL_SOURCES = AUCTION_SOURCES + LISTING_SOURCES
+SOURCE_DOMAINS = {
+    "Ritchie Bros.": "rbauction.com",
+    "TEAM Auctions": "teamauctions.com",
+    "Michener Allen": "maauctions.com",
+    "Action Time": "",
+    "ActionValues": "auctionvalues.com",
+    "MarketBook": "marketbook.ca",
+    "AgDealer": "agdealer.com",
+    "Kijiji": "kijiji.ca",
+}
+SOURCE_ACCESS_NOTES = {
+    "Ritchie Bros.": "Sold-price results require a Ritchie Bros. account. No account automation is configured.",
+    "TEAM Auctions": "Its terms prohibit robots and automated retrieval. Open results for owner review.",
+    "Michener Allen": "No approved public data feed has been confirmed. Open results for owner review.",
+    "Action Time": "No approved public data feed has been confirmed. Open results for owner review.",
+    "ActionValues": "Its terms prohibit scraping and automated collection. Open results for owner review.",
+    "MarketBook": "Sandhills terms prohibit scraping and automated collection. Open results for owner review.",
+    "AgDealer": "Its terms prohibit automatic devices without written permission. Open results for owner review.",
+    "Kijiji": "No approved public data feed has been confirmed. Open results for owner review.",
+}
 HISTORY_HEADERS = ["search_id", "query", "submitted_at_utc", "auction_sources", "listing_sources", "source_status"]
 RESULT_HEADERS = [
     "search_id", "source", "listing_type", "title", "make", "model", "year", "price", "currency",
@@ -75,8 +95,10 @@ def get_fx_rate() -> tuple[float | None, str | None]:
 
 
 def source_search_url(source: str, query: str) -> str:
-    # Use a web query until a source-approved direct search endpoint is confirmed.
-    q = f'"{source}" {query} farm equipment'
+    # This opens a human-reviewed web search. It does not fetch or copy source data.
+    domain = SOURCE_DOMAINS.get(source, "")
+    site_filter = f"site:{domain} " if domain else ""
+    q = f'{site_filter}"{query}" farm equipment'
     return "https://www.google.com/search?q=" + quote_plus(q)
 
 
@@ -197,10 +219,10 @@ def render_section(title: str, source_names: list[str], selected: list[str], row
     for col, source in zip(cols, source_names):
         if col.checkbox(source, value=source in selected, key=f"enable_{title}_{source}"):
             chosen.append(source)
-    st.caption("Every checked source is included in this search. Search links open the source site; listing collection is not active until a permitted connector is configured.")
+    st.caption("Every checked source gets a source-scoped search link. These links are for you to review; this app does not automatically collect listing data from the sites.")
     source_cols = st.columns(len(chosen)) if chosen else []
     for col, source in zip(source_cols, chosen):
-        col.link_button(f"Search web for {source}", source_search_url(source, st.session_state.get("current_query", "")), use_container_width=True)
+        col.link_button(f"Search {source}", source_search_url(source, st.session_state.get("current_query", "")), use_container_width=True)
 
     section_rows = [r for r in rows if r.get("listing_type") == listing_type and r.get("source") in chosen]
     if listing_type == "sold" and section_rows:
@@ -274,7 +296,7 @@ if submitted:
         st.session_state.auction_sources = AUCTION_SOURCES.copy()
         st.session_state.listing_sources = LISTING_SOURCES.copy()
         st.session_state.rows = []
-        st.session_state.source_status = {source: "Search link ready; automated connector not configured" for source in ALL_SOURCES}
+        st.session_state.source_status = {source: "Owner review link ready; automated collection unavailable" for source in ALL_SOURCES}
         st.session_state.history_save_message = ""
         st.session_state.fx_rate, st.session_state.fx_date = get_fx_rate()
         save_error = persist_search(search_id, query.strip(), AUCTION_SOURCES, LISTING_SOURCES,
@@ -283,7 +305,7 @@ if submitted:
 
 if st.session_state.get("search_id"):
     st.markdown(f"**Search:** {st.session_state.current_query}  ·  **Submitted:** {st.session_state.search_timestamp}")
-    st.warning("This prototype opens search links for the checked sources. Automated listing collection is not connected yet; enter results you find with “Add a result” below.")
+    st.info("Search links are ready for every checked source. The app does not copy listing data automatically; add verified details with “Add a result” below.")
     if st.session_state.get("fx_rate"):
         st.caption(f"Current published Bank of Canada USD/CAD: 1 USD = {st.session_state.fx_rate:.5f} CAD (dated {st.session_state.fx_date}).")
     a_rows = st.session_state.get("rows", [])
@@ -348,5 +370,11 @@ else:
     st.dataframe(history, use_container_width=True, hide_index=True)
 
 with st.expander("Source access status"):
-    st.warning("This first prototype provides source search links and manual result entry. Automated listing collection is not yet implemented because each source’s permitted API/feed and search access need to be confirmed before a connector is enabled.")
-    st.write("No source login credentials are collected or required by this prototype.")
+    st.caption("The app opens source-scoped searches for owner review. It only labels a source as automated when an approved feed or API is configured.")
+    st.dataframe(
+        pd.DataFrame([{"Source": source, "Current access": SOURCE_ACCESS_NOTES[source]} for source in ALL_SOURCES]),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.markdown("Terms checked: [AuctionValues](https://www.auctionvalues.com/info/terms-of-use), [TEAM Auctions](https://internet-bidding.teamauctions.com/terms-of-use), [AgDealer](https://www.agdealer.com/terms), [MarketBook](https://www.marketbook.com/info/terms-of-use).")
+    st.write("No source login credentials are collected or required. To enable automated collection from a restricted source, the next step is an official API/feed or written permission from that source.")

@@ -5,7 +5,7 @@ An owner-oriented Streamlit prototype for occasional farm machinery price resear
 ## Current prototype behavior
 
 - Accepts a make/model search and shows the prioritized source list with inclusion checkboxes.
-- Creates source search links for Ritchie Bros., TEAM Auctions, Michener Allen, Action Time, ActionValues, MarketBook, AgDealer, and Kijiji.
+- Creates source-scoped search links for Ritchie Bros., TEAM Auctions, Michener Allen, Action Time, ActionValues, MarketBook, AgDealer, and Kijiji.
 - Lets the owner record a result found on a source page, including sold/asking type, date, price, currency, country, hours, location, and original listing URL.
 - Shows saved results in lowest-to-highest order, with a lowest/average/highest summary in CAD-normalized values.
 - Shades US listing cards light gray and labels them US.
@@ -14,7 +14,7 @@ An owner-oriented Streamlit prototype for occasional farm machinery price resear
 - Saves searches and result snapshots in Google Sheets when configured.
 - Does not require site usernames or passwords.
 
-**Automated listing collection is not implemented yet.** Each source has its own access rules and page/API behavior. The app does not claim that a source was searched just because it generated a link. Until a permitted connector is added, the owner opens the source link and can enter the result manually. This keeps the prototype honest and useful without bypassing site controls.
+**Automated listing collection is not enabled.** Current terms for AuctionValues, TEAM Auctions, AgDealer, MarketBook, and Kijiji prohibit automated collection without permission. Ritchie Bros. provides sold prices through a free account, but this app does not automate account access. For other sources, an approved public feed or API has not been confirmed. The app opens source-scoped searches for owner review and supports manual entry of verified results.
 
 ## Run locally
 
@@ -66,7 +66,7 @@ Local use is owner-only by default because the app is only reachable on the owne
 
 ## Source connectors
 
-The search-source list is in `app.py`. Each connector should be added only after confirming a source-approved API, feed, export, or permitted page access. A connector should:
+The search-source list and current access notes are in `app.py`. Do not add a scraper for a source whose terms prohibit automated collection. Ask the source for an API, feed, export, or written permission first. A connector should:
 
 1. Accept the user query and source-specific filters.
 2. Return normalized listing records with source, original URL, listing type, price/currency, date, hours, location, and match information.
